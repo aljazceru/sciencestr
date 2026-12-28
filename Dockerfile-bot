@@ -1,11 +1,13 @@
-# Dockerfile-science-bot
-FROM python:3.9
+FROM python:3.12-slim
 
 WORKDIR /app
 
 COPY requirements-bot.txt ./
-RUN pip install --no-cache-dir -r requirements-science-bot.txt
+RUN pip install --no-cache-dir -r requirements-bot.txt
 
-COPY science-bot.py .
+COPY sciencestr ./sciencestr
+COPY science-bot.py ./
+
+ENV SCIENCESTR_API_URL=http://api:6000
 
 CMD ["python", "./science-bot.py"]

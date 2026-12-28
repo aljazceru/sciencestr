@@ -1,11 +1,15 @@
-# Dockerfile-api
-FROM python:3.9
+FROM python:3.12-slim
 
 WORKDIR /app
 
-COPY requirements-api.txt ./
+COPY pyproject.toml requirements-api.txt ./
 RUN pip install --no-cache-dir -r requirements-api.txt
 
-COPY api.py .
+COPY sciencestr ./sciencestr
+COPY api.py ./
+
+ENV SCIENCESTR_HOST=0.0.0.0
+ENV SCIENCESTR_PORT=6000
+EXPOSE 6000
 
 CMD ["python", "./api.py"]
