@@ -14,6 +14,7 @@ import httpx
 from sciencestr.cache import TTLCache
 from sciencestr.config import Settings
 from sciencestr.fulltext import FullTextFetcher
+from sciencestr.index import LocalPaperIndex, LocalSearchResponse
 from sciencestr.models import (
     FullTextResult,
     Paper,
@@ -119,6 +120,7 @@ class PaperPipeline:
         settings: Settings | None = None,
         client: httpx.AsyncClient | None = None,
         cache: TTLCache | None = None,
+        index: LocalPaperIndex | None = None,
     ) -> None:
         self.settings = settings or Settings()
         self._owns_client = client is None
@@ -132,6 +134,8 @@ class PaperPipeline:
             db_path=self.settings.cache_db_path,
             default_ttl=self.settings.cache_ttl_seconds,
         )
+        self._owns_index = index is None
+        self.index = index or LocalPaperIndex(db_path=self.settings.index_db_path)
 
         self.arxiv = ArxivProvider(self.client)
         self.europepmc = EuropePMCProvider(self.client)
@@ -163,6 +167,7 @@ class PaperPipeline:
             client=self.client,
             europepmc=self.europepmc,
             max_pdf_bytes=self.settings.pdf_max_bytes,
+            unpaywall=self.unpaywall if self.settings.enable_unpaywall else None,
         )
 
     async def close(self) -> None:
@@ -170,6 +175,8 @@ class PaperPipeline:
             await self.client.aclose()
         if self._owns_cache:
             self.cache.close()
+        if self._owns_index:
+            self.index.close()
 
     async def search(
         self,
@@ -242,6 +249,9 @@ class PaperPipeline:
             },
             ttl=min(self.settings.cache_ttl_seconds, 3600),
         )
+        if self.settings.auto_index:
+            for paper in ranked:
+                self.index.upsert(paper)
         return SearchResponse(query=cleaned_query, papers=ranked, provider_status=provider_status)
 
     async def resolve(self, identifier: str) -> Paper | None:
@@ -301,6 +311,8 @@ class PaperPipeline:
             await self.unpaywall.enrich_paper(merged)
 
         self.cache.set(cache_key, merged.to_dict())
+        if self.settings.auto_index:
+            self.index.upsert(merged)
         return merged
 
     async def get_full_text(self, paper: Paper) -> FullTextResult:
@@ -319,4 +331,90 @@ class PaperPipeline:
         result = await self.fulltext.fetch(paper)
         if result.text:
             self.cache.set(cache_key, result.to_dict())
+        if self.settings.auto_index:
+            self.index.upsert(paper, full_text=result if result.text else None)
         return result
+
+    def local_search(
+        self,
+        query: str = "",
+        *,
+        limit: int = 20,
+        offset: int = 0,
+        author: str | None = None,
+        year_min: int | None = None,
+        year_max: int | None = None,
+        source: str | None = None,
+        oa_only: bool = False,
+        has_full_text: bool = False,
+    ) -> LocalSearchResponse:
+        """Query the local SQLite FTS5 scholarly library."""
+        return self.index.search(
+            query,
+            limit=limit,
+            offset=offset,
+            author=author,
+            year_min=year_min,
+            year_max=year_max,
+            source=source,
+            oa_only=oa_only,
+            has_full_text=has_full_text,
+        )
+
+    async def ingest(
+        self,
+        *,
+        query: str | None = None,
+        identifiers: list[str] | None = None,
+        limit: int = 10,
+        oa_only: bool = True,
+        sources: list[str] | None = None,
+        fetch_fulltext: bool = True,
+        max_concurrency: int = 4,
+    ) -> dict[str, Any]:
+        """Fetch papers by query and/or identifiers, extract OA full text, and index locally."""
+        papers: list[Paper] = []
+        provider_status: dict[str, str] = {}
+
+        if query and query.strip():
+            search_res = await self.search(
+                query=query.strip(),
+                limit=limit,
+                oa_only=oa_only,
+                sources=sources,
+            )
+            papers.extend(search_res.papers)
+            provider_status.update(search_res.provider_status)
+
+        if identifiers:
+            resolved = await asyncio.gather(*(self.resolve(ident) for ident in identifiers))
+            papers.extend(p for p in resolved if p is not None)
+
+        unique_papers = deduplicate_papers(papers)
+        sem = asyncio.Semaphore(max(1, max_concurrency))
+        fulltext_fetched = 0
+        indexed_ids: list[str] = []
+
+        async def _index_one(paper: Paper) -> tuple[str, bool]:
+            ft: FullTextResult | None = None
+            got_ft = False
+            if fetch_fulltext:
+                async with sem:
+                    ft = await self.get_full_text(paper)
+                    got_ft = ft.source in {"europepmc_xml", "jats_xml", "arxiv_html", "pdf"}
+            cid = self.index.upsert(paper, full_text=ft if (ft and ft.text) else None)
+            return cid, got_ft
+
+        outcomes = await asyncio.gather(*(_index_one(p) for p in unique_papers))
+        for cid, got_ft in outcomes:
+            indexed_ids.append(cid)
+            if got_ft:
+                fulltext_fetched += 1
+
+        return {
+            "ingested": len(indexed_ids),
+            "full_text_extracted": fulltext_fetched,
+            "paper_ids": indexed_ids,
+            "provider_status": provider_status,
+            "library_stats": self.index.stats(),
+        }

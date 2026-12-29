@@ -189,6 +189,70 @@ class Paper:
             parts.append(f"— {link}")
         return " ".join(parts)
 
+
+    def bibtex_key(self) -> str:
+        first_author = "paper"
+        if self.authors:
+            tokens = re.findall(r"[a-zA-Z]+", self.authors[0])
+            if tokens:
+                first_author = tokens[-1].lower()
+        year_part = str(self.year) if self.year else "nd"
+        title_words = [
+            w for w in re.findall(r"[a-z0-9]+", self.title.lower())
+            if w not in {"the", "a", "an", "of", "for", "on", "in", "to", "and", "with", "from", "by"}
+        ]
+        word_part = title_words[0] if title_words else "work"
+        return f"{first_author}{year_part}{word_part}"
+
+    def to_bibtex(self) -> str:
+        """Render a clean BibTeX entry for this paper."""
+        def _esc(val: str) -> str:
+            return val.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}").strip()
+
+        entry_type = "article" if (self.venue and not self.venue.lower().startswith("arxiv")) else "misc"
+        key = self.bibtex_key()
+        fields: list[tuple[str, str]] = [("title", f"{{{_esc(self.title)}}}")]
+        if self.authors:
+            fields.append(("author", " and ".join(_esc(a) for a in self.authors)))
+        if self.year:
+            fields.append(("year", str(self.year)))
+        if self.venue:
+            field_name = "journal" if entry_type == "article" else "howpublished"
+            fields.append((field_name, _esc(self.venue)))
+        if self.doi:
+            fields.append(("doi", self.doi))
+        if self.arxiv_id:
+            fields.append(("eprint", self.arxiv_id))
+            fields.append(("archivePrefix", "arXiv"))
+        if self.pmcid:
+            fields.append(("pmcid", self.pmcid))
+        access = self.best_access_url or self.url
+        if access:
+            fields.append(("url", access))
+
+        body = ",\n".join(f"  {k} = {{{v}}}" for k, v in fields)
+        return f"@{entry_type}{{{key},\n{body}\n}}"
+
+    def to_apa(self) -> str:
+        """Render a concise APA-style citation string."""
+        if not self.authors:
+            author_part = "Unknown"
+        elif len(self.authors) == 1:
+            author_part = self.authors[0]
+        elif len(self.authors) <= 3:
+            author_part = ", ".join(self.authors[:-1]) + f", & {self.authors[-1]}"
+        else:
+            author_part = f"{self.authors[0]} et al."
+        year_part = f"({self.year})" if self.year else "(n.d.)"
+        parts = [f"{author_part} {year_part}. {self.title}."]
+        if self.venue:
+            parts.append(f"{self.venue}.")
+        if self.doi:
+            parts.append(f"https://doi.org/{self.doi}")
+        elif self.url:
+            parts.append(self.url)
+        return " ".join(parts)
+
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["canonical_id"] = self.canonical_id

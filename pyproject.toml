@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sciencestr"
-version = "0.2.0"
+version = "0.3.0"
 description = "Open-access scientific paper discovery, full-text retrieval, and Nostr Q&A bot"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -24,6 +24,9 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.6",
 ]
+
+[project.scripts]
+sciencestr = "sciencestr.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["sciencestr*"]

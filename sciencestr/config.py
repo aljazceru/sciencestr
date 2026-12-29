@@ -58,6 +58,12 @@ class Settings:
     cache_db_path: str = field(
         default_factory=lambda: os.getenv("SCIENCESTR_CACHE_DB", "sciencestr_cache.db")
     )
+    index_db_path: str = field(
+        default_factory=lambda: os.getenv("SCIENCESTR_INDEX_DB", "sciencestr_index.db")
+    )
+    auto_index: bool = field(
+        default_factory=lambda: _env_bool("SCIENCESTR_AUTO_INDEX", True)
+    )
     cache_ttl_seconds: int = field(
         default_factory=lambda: _env_int("SCIENCESTR_CACHE_TTL", 86400)
     )
