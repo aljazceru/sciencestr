@@ -1,3 +1,2 @@
-nostr_sdk
-cybrex
-quart
+httpx>=0.27,<1
+nostr-sdk>=0.32
